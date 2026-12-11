@@ -1385,14 +1385,89 @@ export class TransportLogService {
   }
 
   async findAllByUserId(userId: number) {
-    const rows = await this.prisma.transportTrip.findMany({
+    const [rows, pendientes] = await Promise.all([
+      this.prisma.transportTrip.findMany({
+        where: {
+          OR: [{ userId }, { userArrivalId: userId }],
+        },
+        include: TRIP_FULL_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.llegadasSinEmparejarDelUsuario({ userId }),
+    ]);
+    return this.unirHistorial(flattenTrips(rows), pendientes);
+  }
+
+  //Llegadas del supervisor de obra que todavía no tienen viaje: siguen en staging esperando su salida o en revisión.
+  // Sin esto su historial solo mostraba lo ya emparejado
+  
+  private async llegadasSinEmparejarDelUsuario(
+    where: Prisma.TransportArrivalPendingWhereInput,
+  ) {
+    const filas = await this.prisma.transportArrivalPending.findMany({
       where: {
-        OR: [{ userId }, { userArrivalId: userId }],
+        ...where,
+        status: { in: ['PENDIENTE', 'EXPIRADO', 'EN_REVISION'] },
       },
-      include: TRIP_FULL_INCLUDE,
+      include: {
+        vehicle: { include: { owner: true } },
+        material: true,
+        planning: { include: { client: true, constSite: true } },
+      },
       orderBy: { createdAt: 'desc' },
     });
-    return flattenTrips(rows);
+
+    // Misma forma que un viaje aplanado (la app usa un solo modelo), sin
+    // datos de salida porque todavía no la tiene.
+    return filas.map((p) => ({
+      id: p.id,
+      codigo: null,
+      tipoRegistro: 'LLEGADA_SIN_SALIDA',
+      status:
+        p.status === 'EN_REVISION' ? 'EN_REVISION' : 'PENDIENTE_EMPAREJAMIENTO',
+      motivoRevision: p.motivoRevision,
+      userRoleType: 'OBRA',
+      vehicle: p.vehicle,
+      owner: p.vehicle?.owner ?? null,
+      client: p.planning?.client ?? null,
+      constSite: p.planning?.constSite ?? null,
+      planning: p.planning
+        ? { id: p.planning.id, planningCode: p.planning.planningCode }
+        : null,
+      material: p.material,
+      departureAt: null,
+      arrivalAt: p.capturedAt,
+      arrivalCapturedAt: p.capturedAt,
+      arrivalSource: p.source,
+      arrivalM3: p.m3,
+      arrivalM3Corrected: p.m3Corrected,
+      arrivalLat: p.lat,
+      arrivalLng: p.lng,
+      arrivalGpsPrecisionM: p.gpsPrecisionM,
+      abscisa: p.abscisa,
+      deviationM3: null,
+      observation: p.observation,
+      arrivalObservation: p.observation,
+      arrivalDriverPhoto: p.driverPhoto,
+      arrivalVehiclePhoto: p.vehiclePhoto,
+      arrivalPlatePhoto: p.platePhoto,
+      arrivalMaterialPhoto1: p.materialPhoto1,
+      arrivalMaterialPhoto2: p.materialPhoto2,
+      createdAt: p.createdAt,
+    }));
+  }
+
+  /** Viajes y llegadas sin emparejar en una sola lista, lo más nuevo primero. */
+  private unirHistorial(
+    viajes: any[],
+    pendientes: Awaited<
+      ReturnType<TransportLogService['llegadasSinEmparejarDelUsuario']>
+    >,
+  ) {
+    return [...viajes, ...pendientes].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
   }
 
   async findAllByUserIdWithFilters(
@@ -1404,45 +1479,71 @@ export class TransportLogService {
     const where: any = {
       OR: [{ userId }, { userArrivalId: userId }],
     };
+    // Llegadas sin emparejar del usuario: no tienen salida, así que el rango
+    // se aplica a la hora de la llegada.
+    const wherePendientes: Prisma.TransportArrivalPendingWhereInput = {
+      userId,
+    };
 
     if (vehicleId) {
       where.vehicleId = vehicleId;
+      wherePendientes.vehicleId = vehicleId;
     }
 
     if (startDate || endDate) {
       where.departureAt = {};
+      const rangoLlegada: Prisma.DateTimeFilter = {};
 
       if (startDate) {
         const start = new Date(startDate);
         start.setHours(0, 0, 0, 0);
         where.departureAt.gte = start;
+        rangoLlegada.gte = start;
       }
 
       if (endDate) {
         const end = new Date(endDate);
         end.setHours(23, 59, 59, 999);
         where.departureAt.lte = end;
+        rangoLlegada.lte = end;
       }
+
+      wherePendientes.capturedAt = rangoLlegada;
     }
 
-    const rows = await this.prisma.transportTrip.findMany({
-      where,
-      include: TRIP_FULL_INCLUDE,
-      orderBy: { createdAt: 'desc' },
-    });
-    return flattenTrips(rows);
+    const [rows, pendientes] = await Promise.all([
+      this.prisma.transportTrip.findMany({
+        where,
+        include: TRIP_FULL_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.llegadasSinEmparejarDelUsuario(wherePendientes),
+    ]);
+    return this.unirHistorial(flattenTrips(rows), pendientes);
   }
 
   async getUniqueVehiclesByUserId(userId: number) {
-    const transports = await this.prisma.transportTrip.findMany({
-      where: {
-        OR: [{ userId }, { userArrivalId: userId }],
-      },
-      include: { vehicle: true },
-    });
+    const [transports, pendientes] = await Promise.all([
+      this.prisma.transportTrip.findMany({
+        where: {
+          OR: [{ userId }, { userArrivalId: userId }],
+        },
+        include: { vehicle: true },
+      }),
+      // Los vehículos de sus llegadas sin emparejar también salen en el
+      // historial, así que también deben poder filtrarse.
+      this.prisma.transportArrivalPending.findMany({
+        where: {
+          userId,
+          status: { in: ['PENDIENTE', 'EXPIRADO', 'EN_REVISION'] },
+          vehicleId: { not: null },
+        },
+        include: { vehicle: true },
+      }),
+    ]);
 
     const uniqueVehicles = new Map();
-    transports.forEach((transport) => {
+    [...transports, ...pendientes].forEach((transport) => {
       if (transport.vehicle && !uniqueVehicles.has(transport.vehicle.id)) {
         uniqueVehicles.set(transport.vehicle.id, transport.vehicle);
       }

@@ -1702,4 +1702,77 @@ describe('TransportLogService', () => {
       await expect(service.updateTransportStatus(60, 'REVISADO', 1)).resolves.toBeDefined();
     });
   });
+
+  describe('historial de la app (findAllByUserId)', () => {
+    const llegadaPendiente = (extra: Record<string, any> = {}) => ({
+      id: 31,
+      status: 'PENDIENTE',
+      capturedAt: hace(10),
+      createdAt: new Date('2026-12-10T15:00:00Z'),
+      source: 'OFFLINE',
+      m3: 14,
+      m3Corrected: null,
+      lat: -2.1,
+      lng: -79.9,
+      gpsPrecisionM: 8,
+      abscisa: 120,
+      observation: null,
+      motivoRevision: null,
+      driverPhoto: null,
+      vehiclePhoto: null,
+      platePhoto: null,
+      materialPhoto1: null,
+      materialPhoto2: null,
+      vehicle: { id: 7, plate: 'MAA3993', owner: { id: 6 } },
+      material: { id: 3, materialType: 'LASTRE' },
+      planning: {
+        id: 4,
+        planningCode: 'PLAN-0002-2026',
+        client: { id: 1 },
+        constSite: { id: 2 },
+      },
+      ...extra,
+    });
+
+    it('incluye las llegadas del usuario que todavía no tienen salida, con su estado real', async () => {
+      (prisma.transportTrip.findMany as Mock).mockResolvedValue([
+        { id: 500, status: 'COMPLETADO', createdAt: new Date('2026-12-10T14:00:00Z') },
+      ]);
+      (prisma.transportArrivalPending as any).findMany = jest
+        .fn()
+        .mockResolvedValue([
+          llegadaPendiente(),
+          llegadaPendiente({
+            id: 32,
+            status: 'EN_REVISION',
+            createdAt: new Date('2026-12-10T13:00:00Z'),
+          }),
+        ]);
+
+      const historial = await service.findAllByUserId(5);
+
+      expect(prisma.transportArrivalPending.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            userId: 5,
+            status: { in: ['PENDIENTE', 'EXPIRADO', 'EN_REVISION'] },
+          },
+        }),
+      );
+      // Lo más nuevo primero, mezclando viajes y llegadas sin emparejar.
+      expect(historial.map((h: any) => [h.id, h.status])).toEqual([
+        [31, 'PENDIENTE_EMPAREJAMIENTO'],
+        [500, 'COMPLETADO'],
+        [32, 'EN_REVISION'],
+      ]);
+      expect(historial[0]).toMatchObject({
+        tipoRegistro: 'LLEGADA_SIN_SALIDA',
+        departureAt: null,
+        arrivalM3: 14,
+        abscisa: 120,
+        vehicle: { plate: 'MAA3993' },
+        constSite: { id: 2 },
+      });
+    });
+  });
 });
