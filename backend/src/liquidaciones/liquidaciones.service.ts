@@ -357,6 +357,17 @@ export class LiquidacionesService {
   async listar(filtros: ListarLiquidacionesDto) {
     const fecha = limitesDia(filtros.desde, filtros.hasta);
     const codigo = filtros.codigo?.trim();
+    const vehicleId = filtros.vehicleId;
+
+    // Las anuladas ya no tienen filas de viajes: se filtran por la placa de su foto.
+    const placaFiltro = vehicleId
+      ? ((
+          await this.prisma.vehicle.findUnique({
+            where: { id: vehicleId },
+            select: { plate: true },
+          })
+        )?.plate ?? null)
+      : null;
 
     const rows = await this.prisma.liquidacion.findMany({
       where: {
@@ -370,31 +381,56 @@ export class LiquidacionesService {
         ...(filtros.clientId && { clientId: filtros.clientId }),
         ...(filtros.estado && { estado: filtros.estado }),
         ...(codigo && { codigo: { contains: codigo, mode: 'insensitive' } }),
+        ...(vehicleId && {
+          OR: [
+            { viajes: { some: { trip: { vehicleId } } } },
+            { estado: 'ANULADA' as const },
+          ],
+        }),
       },
       include: {
         constSite: { select: { id: true, name: true } },
         client: { select: { id: true, name: true, companyname: true } },
-        _count: { select: { viajes: true } },
+        viajes: {
+          select: { trip: { select: { vehicle: { select: { plate: true } } } } },
+        },
       },
       orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
     });
 
-    return rows.map((l) => ({
-      id: l.id,
-      codigo: l.codigo,
-      obra: l.constSite,
-      cliente: l.client,
-      montoTotal: Number(l.montoTotal),
-      fecha: deFechaDb(l.fecha),
-      // Una anulada ya no tiene filas de viajes: se cuentan los de su foto.
-      cantidadViajes:
-        l.estado === 'ANULADA'
-          ? viajesDeFoto(l.viajesAnulados).length
-          : l._count.viajes,
-      estado: l.estado,
-      editadoEn: l.editadoEn,
-      anuladaEn: l.anuladaEn,
-    }));
+    const resultado = rows.map((l) => {
+      // Una anulada ya no tiene filas de viajes: se usan los de su foto.
+      const anulada = l.estado === 'ANULADA';
+      const foto = anulada ? viajesDeFoto(l.viajesAnulados) : [];
+      const placasViajes = anulada
+        ? foto.map((v) => v.placa)
+        : l.viajes.map((v) => v.trip.vehicle?.plate ?? null);
+      const placas = [
+        ...new Set(placasViajes.filter((p): p is string => !!p)),
+      ].sort();
+
+      return {
+        id: l.id,
+        codigo: l.codigo,
+        obra: l.constSite,
+        cliente: l.client,
+        placas,
+        montoTotal: Number(l.montoTotal),
+        fecha: deFechaDb(l.fecha),
+        cantidadViajes: anulada ? foto.length : l.viajes.length,
+        estado: l.estado,
+        editadoEn: l.editadoEn,
+        anuladaEn: l.anuladaEn,
+      };
+    });
+
+    if (!vehicleId) return resultado;
+    // Las activas ya vienen filtradas por el vehículo; las anuladas, por la placa.
+    return resultado.filter(
+      (l) =>
+        l.estado !== 'ANULADA' ||
+        (placaFiltro !== null && l.placas.includes(placaFiltro)),
+    );
   }
 
   async detalle(id: number) {

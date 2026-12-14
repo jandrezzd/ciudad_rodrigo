@@ -32,6 +32,13 @@ export class ListarLiquidacionesDto {
   @Min(1)
   clientId?: number;
 
+  /** Solo las liquidaciones que tienen al menos un viaje de este vehículo. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'vehicleId debe ser un número entero' })
+  @Min(1)
+  vehicleId?: number;
+
   /** Sin estado = todas (activas y anuladas). */
   @IsOptional()
   @IsIn(['ACTIVA', 'ANULADA'], { message: 'estado debe ser ACTIVA o ANULADA' })
