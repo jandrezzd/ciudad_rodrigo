@@ -925,17 +925,18 @@ export class ReportsService {
   }
 
   async getMaterialByConstSite(
-    materialId: number,
+    materialId: number | undefined,
     startDate: string,
     endDate: string,
     constSiteId?: number,
   ) {
     try {
-      const material = await this.prisma.material.findUnique({
-        where: { id: materialId },
-      });
+      // Sin materialId = todos los materiales.
+      const material = materialId
+        ? await this.prisma.material.findUnique({ where: { id: materialId } })
+        : null;
 
-      if (!material) {
+      if (materialId && !material) {
         throw new NotFoundException(
           `Material con ID ${materialId} no encontrado`,
         );
@@ -950,11 +951,14 @@ export class ReportsService {
       }
 
       const whereClause: any = {
-        materialId,
         arrivalAt: { not: null },
         departureAt: { gte: start, lte: end },
         status: { not: 'CANCELADO' },
       };
+
+      if (materialId) {
+        whereClause.materialId = materialId;
+      }
 
       if (constSiteId) {
         whereClause.constSiteId = constSiteId;
@@ -1020,10 +1024,9 @@ export class ReportsService {
 
       const response: any = {
         success: true,
-        material: {
-          id: material.id,
-          materialType: material.materialType,
-        },
+        material: material
+          ? { id: material.id, materialType: material.materialType }
+          : { id: null, materialType: 'TODOS' },
         period: { startDate: start, endDate: end },
         summary: {
           totalDeliveries: transports.length,
