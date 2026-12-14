@@ -84,6 +84,7 @@ interface GroupedVehicleRow {
   id: string;
   vehicleId: string;
   plate: string;
+  material: string;
   conductor: string;
   obra: string;
   client: string;
@@ -94,6 +95,14 @@ interface GroupedVehicleRow {
   totalDeliveries: number;
   totalTransitTimeMs: number;
   transitTimeFormatted: string;
+}
+
+interface MaterialSummaryRow {
+  material: string;
+  viajes: number;
+  totalDepartureM3: number;
+  totalArrivalM3: number;
+  totalDeviationM3: number;
 }
 
 interface DailySummaryRow {
@@ -128,7 +137,7 @@ export const ReporteMaterialesSection = () => {
   );
 
   const materialOptions = useMemo(
-    () => [{ value: '', label: 'Seleccione un material' }, ...buildMaterialOptions(materiales)],
+    () => [{ value: '', label: 'Todos los materiales' }, ...buildMaterialOptions(materiales)],
     [materiales],
   );
 
@@ -142,15 +151,10 @@ export const ReporteMaterialesSection = () => {
       return;
     }
 
-    if (!materialId) {
-      toast.error('Seleccione un material');
-      return;
-    }
-
     setIsGenerating(true);
     try {
       const response = await reportsService.getMaterialByConstSite({
-        materialId: Number(materialId),
+        materialId: materialId ? Number(materialId) : undefined,
         startDate,
         endDate,
         constSiteId: constSiteId || undefined,
@@ -232,8 +236,10 @@ export const ReporteMaterialesSection = () => {
       const vehicleId = row.vehicle?.vehicleid || '—';
       const plate = resolveVehicleLabel(row);
       const conductor = row.driver?.name || '—';
+      const material = row.material ? formatMaterialType(row.material) : '—';
 
-      const groupKey = `${dateKey}-${vehicleId}-${plate}-${obra}-${client}-${conductor}`;
+      // El material va en la clave: con "Todos" no se suman materiales distintos.
+      const groupKey = `${dateKey}-${vehicleId}-${plate}-${material}-${obra}-${client}-${conductor}`;
 
       let transitTimeMs = 0;
       if (row.departureAt && row.arrivalAt) {
@@ -248,6 +254,7 @@ export const ReporteMaterialesSection = () => {
         id: groupKey,
         vehicleId,
         plate,
+        material,
         conductor,
         obra,
         client,
@@ -288,6 +295,36 @@ export const ReporteMaterialesSection = () => {
     }).sort((a, b) => a.date.localeCompare(b.date) || a.plate.localeCompare(b.plate));
   }, [deliveries, report]);
 
+  const resumenPorMaterial = useMemo<MaterialSummaryRow[]>(() => {
+    const map = new Map<string, MaterialSummaryRow>();
+
+    deliveries.forEach((row) => {
+      const material = row.material ? formatMaterialType(row.material) : 'Sin material';
+      const resolved = getResolvedM3(row);
+      const current = map.get(material) ?? {
+        material,
+        viajes: 0,
+        totalDepartureM3: 0,
+        totalArrivalM3: 0,
+        totalDeviationM3: 0,
+      };
+      current.viajes += 1;
+      current.totalDepartureM3 += resolved.departure ?? 0;
+      current.totalArrivalM3 += resolved.arrival ?? 0;
+      current.totalDeviationM3 += resolved.difference ?? 0;
+      map.set(material, current);
+    });
+
+    return Array.from(map.values())
+      .map((row) => ({
+        ...row,
+        totalDepartureM3: Number(row.totalDepartureM3.toFixed(2)),
+        totalArrivalM3: Number(row.totalArrivalM3.toFixed(2)),
+        totalDeviationM3: Number(row.totalDeviationM3.toFixed(2)),
+      }))
+      .sort((a, b) => b.totalArrivalM3 - a.totalArrivalM3);
+  }, [deliveries]);
+
   const resumen = useMemo(() => {
     if (!report) return null;
     if (!abscisaFilter) return report.summary;
@@ -317,18 +354,26 @@ export const ReporteMaterialesSection = () => {
     };
   }, [report, deliveries, abscisaFilter]);
 
+  // id null = el reporte se generó con "Todos los materiales".
+  const esTodos = report?.material.id == null;
+  const nombreMaterial = !report
+    ? ''
+    : esTodos
+      ? 'Todos los materiales'
+      : formatMaterialType(report.material.materialType);
+
   const handleExportExcel = () => {
     if (!report) {
       toast.error('Primero genera el reporte');
       return;
     }
 
-    const headerInfo = formatMaterialType(report.material.materialType);
+    const headerInfo = nombreMaterial;
 
     const resumenSheet = [
       {
         Tipo: 'Reporte de Material',
-        Material: formatMaterialType(report.material.materialType),
+        Material: nombreMaterial,
         Obra: report.constSite ? report.constSite.name : 'Todas',
         'Periodo inicio': formatDate(report.period.startDate),
         'Periodo fin': formatDate(report.period.endDate),
@@ -349,6 +394,7 @@ export const ReporteMaterialesSection = () => {
           Fecha: row.date !== 'Sin fecha' ? formatDate(row.date) : '—',
           'ID Vehículo': row.vehicleId,
           Vehículo: row.plate,
+          Material: row.material,
           Conductor: row.conductor,
           Obra: row.obra,
           Cliente: row.client,
@@ -375,7 +421,18 @@ export const ReporteMaterialesSection = () => {
       XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(dailySheet), 'Resumen diario');
     }
 
-    const safeName = sanitizeFileName(headerInfo || 'materiales');
+    if (esTodos && resumenPorMaterial.length > 0) {
+      const materialSheet = resumenPorMaterial.map((row) => ({
+        Material: row.material,
+        Viajes: row.viajes,
+        'M3 Salida': row.totalDepartureM3,
+        'M3 Llegada': row.totalArrivalM3,
+        'Desviación M3': row.totalDeviationM3,
+      }));
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(materialSheet), 'Por material');
+    }
+
+    const safeName = sanitizeFileName(esTodos ? 'todos' : headerInfo || 'materiales');
     XLSX.writeFile(workbook, `reporte_materiales_${safeName}_${startDate}_${endDate}.xlsx`);
     if (groupedVehicleRows.length === 0) {
       toast('Reporte sin movimientos. Se exportó el resumen.', { icon: 'ℹ️' });
@@ -388,6 +445,7 @@ export const ReporteMaterialesSection = () => {
     { header: 'Fecha', accessor: (row: GroupedVehicleRow) => row.date !== 'Sin fecha' ? formatDate(row.date) : '—' },
     { header: 'ID Vehículo', accessor: 'vehicleId' as keyof GroupedVehicleRow },
     { header: 'Vehículo / Placa', accessor: 'plate' as keyof GroupedVehicleRow },
+    { header: 'Material', accessor: 'material' as keyof GroupedVehicleRow },
     { header: 'Conductor', accessor: 'conductor' as keyof GroupedVehicleRow },
     { header: 'Obra', accessor: 'obra' as keyof GroupedVehicleRow },
     { header: 'Cliente', accessor: 'client' as keyof GroupedVehicleRow },
@@ -438,6 +496,23 @@ export const ReporteMaterialesSection = () => {
     },
   ];
 
+  const materialColumns = [
+    { header: 'Material', accessor: 'material' as keyof MaterialSummaryRow },
+    { header: 'Viajes', accessor: 'viajes' as keyof MaterialSummaryRow },
+    {
+      header: 'M3 Salida',
+      accessor: (row: MaterialSummaryRow) => formatNumber(row.totalDepartureM3),
+    },
+    {
+      header: 'M3 Llegada',
+      accessor: (row: MaterialSummaryRow) => formatNumber(row.totalArrivalM3),
+    },
+    {
+      header: 'Desviación',
+      accessor: (row: MaterialSummaryRow) => formatNumber(row.totalDeviationM3),
+    },
+  ];
+
   const isAnyLoading = isObrasLoading || isGenerating || isMaterialesLoading;
 
   return (
@@ -472,7 +547,7 @@ export const ReporteMaterialesSection = () => {
             options={materialOptions}
             value={materialId}
             onChange={setMaterialId}
-            placeholder="Seleccione un material"
+            placeholder="Todos los materiales"
           />
 
           <SearchableSelect
@@ -530,7 +605,7 @@ export const ReporteMaterialesSection = () => {
               <div className="lg:col-span-2">
                 <p className="text-gray-500 dark:text-night-muted text-sm">Referencia (Material)</p>
                 <p className="font-semibold text-gray-900 dark:text-night-text uppercase">
-                  {formatMaterialType(report.material.materialType)}
+                  {nombreMaterial}
                 </p>
                 <p className="text-gray-600 dark:text-night-muted text-sm">
                   {report.constSite ? `${report.constSite.name} — ${report.constSite.province ?? ''} ${report.constSite.canton ?? ''}`.trim() : 'Todas las obras'}
@@ -590,6 +665,17 @@ export const ReporteMaterialesSection = () => {
               </div>
             </div>
           </div>
+
+          {esTodos && resumenPorMaterial.length > 0 && (
+            <div className="bg-white dark:bg-night-surface rounded-lg shadow p-4">
+              <h3 className="text-gray-900 dark:text-night-text font-semibold mb-3">Resumen por material</h3>
+              <Table
+                data={resumenPorMaterial}
+                columns={materialColumns}
+                emptyMessage="No hay movimientos en el periodo seleccionado"
+              />
+            </div>
+          )}
 
           {dailySummary.length > 0 && (
             <div className="bg-white dark:bg-night-surface rounded-lg shadow p-4">

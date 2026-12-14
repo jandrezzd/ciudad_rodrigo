@@ -457,8 +457,9 @@ export interface MaterialDelivery {
 
 export interface MaterialConstSiteReportResponse {
   success: boolean;
+  /** id null = reporte de todos los materiales. */
   material: {
-    id: number;
+    id: number | null;
     materialType: string;
   };
   constSite?: {

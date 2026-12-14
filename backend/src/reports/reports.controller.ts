@@ -152,18 +152,17 @@ export class ReportsController {
 
   @Get('material-constsite')
   getMaterialByConstSite(
-    @Query('materialId') materialId: string,
     @Query('startDate') startDate: string,
     @Query('endDate') endDate: string,
+    // Opcional: sin materialId el reporte incluye todos los materiales.
+    @Query('materialId') materialId?: string,
     @Query('constSiteId') constSiteId?: string,
   ) {
-    if (!materialId || !startDate || !endDate) {
-      throw new BadRequestException(
-        'Se requieren: materialId, startDate, endDate',
-      );
+    if (!startDate || !endDate) {
+      throw new BadRequestException('Se requieren: startDate, endDate');
     }
     return this.service.getMaterialByConstSite(
-      parseInt(materialId),
+      materialId ? parseInt(materialId) : undefined,
       startDate,
       endDate,
       constSiteId ? parseInt(constSiteId) : undefined,
