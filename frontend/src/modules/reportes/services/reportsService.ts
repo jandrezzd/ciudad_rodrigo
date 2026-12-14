@@ -93,7 +93,7 @@ export const reportsService = {
 
   // ─── MATERIALES ───────────────────────────────────────────────────────────
   getMaterialByConstSite: async (params: {
-    materialId: number;
+    materialId?: number;
     startDate: string;
     endDate: string;
     constSiteId?: string;
