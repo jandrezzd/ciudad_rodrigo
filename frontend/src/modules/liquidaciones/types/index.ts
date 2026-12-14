@@ -160,6 +160,8 @@ export interface LiquidacionResumen {
   codigo: string;
   obra: ObraResumen;
   cliente: ClienteResumen;
+  /** Placas distintas de sus viajes (en una anulada, las de su foto). */
+  placas: string[];
   montoTotal: number;
   /** AAAA-MM-DD */
   fecha: string;
@@ -287,6 +289,8 @@ export interface FiltrosLiquidaciones {
   hasta?: string;
   constSiteId?: number;
   clientId?: number;
+  /** Liquidaciones con al menos un viaje de este vehículo. */
+  vehicleId?: number;
   estado?: EstadoLiquidacion;
   codigo?: string;
 }

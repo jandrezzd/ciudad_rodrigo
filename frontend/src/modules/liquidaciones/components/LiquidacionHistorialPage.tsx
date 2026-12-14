@@ -7,6 +7,7 @@ import { Pagination } from '@/shared/components/Pagination';
 import { SearchableSelect } from '@/shared/components/SearchableSelect/SearchableSelect';
 import { useObras } from '@/modules/obras/hooks/useObras';
 import { useClientes } from '@/modules/clientes/hooks/useClientes';
+import { useVehicles } from '@/modules/vehicles/hooks/useVehicles';
 import { useLiquidaciones } from '../hooks/useLiquidaciones';
 import { EstadoLiquidacion, LiquidacionResumen } from '../types';
 import {
@@ -30,10 +31,12 @@ const ESTADO_OPCIONES = [
 export const LiquidacionHistorialPage = () => {
   const { obras } = useObras();
   const { clientes } = useClientes();
+  const { vehicles } = useVehicles();
   const [desde, setDesde] = useState(inicioMesEcuador);
   const [hasta, setHasta] = useState(hoyEcuador);
   const [obraFilter, setObraFilter] = useState('');
   const [clienteFilter, setClienteFilter] = useState('');
+  const [placaFilter, setPlacaFilter] = useState('');
   const [estadoFilter, setEstadoFilter] = useState('');
   const [codigo, setCodigo] = useState('');
   const [seleccionada, setSeleccionada] = useState<number | null>(null);
@@ -45,13 +48,14 @@ export const LiquidacionHistorialPage = () => {
     hasta: hasta || undefined,
     constSiteId: obraFilter ? Number(obraFilter) : undefined,
     clientId: clienteFilter ? Number(clienteFilter) : undefined,
+    vehicleId: placaFilter ? Number(placaFilter) : undefined,
     estado: (estadoFilter || undefined) as EstadoLiquidacion | undefined,
     codigo,
   });
 
   useEffect(() => {
     setPage(1);
-  }, [desde, hasta, obraFilter, clienteFilter, estadoFilter, codigo]);
+  }, [desde, hasta, obraFilter, clienteFilter, placaFilter, estadoFilter, codigo]);
 
   const totalPages = Math.max(1, Math.ceil(liquidaciones.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -76,6 +80,19 @@ export const LiquidacionHistorialPage = () => {
         .filter((o) => o.label),
     ],
     [clientes],
+  );
+
+  const placaOptions = useMemo(
+    () => [
+      { value: '', label: 'Todas las placas' },
+      ...vehicles
+        .filter((v) => v.plate)
+        .map((v) => ({
+          value: String(v.id),
+          label: `${v.plate} — ${v.vehicleid} (${v.type === 'EXTERNO' ? 'Externo' : 'Interno'})`,
+        })),
+    ],
+    [vehicles],
   );
 
   // Las anuladas no suman: ya no se cobran.
@@ -108,6 +125,15 @@ export const LiquidacionHistorialPage = () => {
     },
     { header: 'Obra', accessor: (row: LiquidacionResumen) => row.obra?.name || '—' },
     { header: 'Cliente', accessor: (row: LiquidacionResumen) => nombreCliente(row.cliente) },
+    {
+      header: 'Placa',
+      accessor: (row: LiquidacionResumen) =>
+        row.placas?.length ? (
+          <span className="font-mono text-xs">{row.placas.join(', ')}</span>
+        ) : (
+          '—'
+        ),
+    },
     {
       header: 'Monto total',
       accessor: (row: LiquidacionResumen) => (
@@ -156,11 +182,18 @@ export const LiquidacionHistorialPage = () => {
         </div>
       </div>
 
-      <div className="bg-white dark:bg-night-surface rounded-lg shadow p-4 border border-gray-100 dark:border-night-border grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4 relative z-30 overflow-visible">
+      <div className="bg-white dark:bg-night-surface rounded-lg shadow p-4 border border-gray-100 dark:border-night-border grid grid-cols-1 md:grid-cols-4 lg:grid-cols-7 gap-4 relative z-30 overflow-visible">
         <Input label="Fecha desde" type="date" value={desde} onChange={(e) => setDesde(e.target.value)} />
         <Input label="Fecha hasta" type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} />
         <SearchableSelect label="Obra" value={obraFilter} onChange={setObraFilter} options={obraOptions} />
         <SearchableSelect label="Cliente" value={clienteFilter} onChange={setClienteFilter} options={clienteOptions} />
+        <SearchableSelect
+          label="Placa"
+          value={placaFilter}
+          onChange={setPlacaFilter}
+          options={placaOptions}
+          emptyMessage="No hay vehículos con esa placa"
+        />
         <SearchableSelect label="Estado" value={estadoFilter} onChange={setEstadoFilter} options={ESTADO_OPCIONES} />
         <Input
           label="Código"

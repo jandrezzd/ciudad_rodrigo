@@ -10,6 +10,7 @@ export const useLiquidaciones = ({
   hasta,
   constSiteId,
   clientId,
+  vehicleId,
   estado,
   codigo,
 }: FiltrosLiquidaciones) => {
@@ -25,6 +26,7 @@ export const useLiquidaciones = ({
           hasta,
           constSiteId,
           clientId,
+          vehicleId,
           estado,
           codigo: codigo?.trim(),
         }),
@@ -35,7 +37,7 @@ export const useLiquidaciones = ({
     } finally {
       setIsLoading(false);
     }
-  }, [desde, hasta, constSiteId, clientId, estado, codigo]);
+  }, [desde, hasta, constSiteId, clientId, vehicleId, estado, codigo]);
 
   useEffect(() => {
     refetch();
