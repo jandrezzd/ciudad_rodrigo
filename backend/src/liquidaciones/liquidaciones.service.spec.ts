@@ -20,6 +20,7 @@ const crearPrisma = () => {
       update: jest.fn().mockResolvedValue({}),
     },
     liquidacionEdicion: { create: jest.fn().mockResolvedValue({}) },
+    vehicle: { findUnique: jest.fn() },
     liquidacionSequence: {
       upsert: jest.fn().mockResolvedValue({ year: 2026, last: 1 }),
     },
@@ -228,7 +229,9 @@ describe('LiquidacionesService', () => {
           editadoEn: null,
           constSite: { id: 3, name: 'Pedro Velez' },
           client: { id: 5, name: 'GAD', companyname: null },
-          _count: { viajes: 20 },
+          viajes: Array.from({ length: 20 }, (_, i) => ({
+            trip: { vehicle: { plate: i % 2 ? 'GBQ3700' : 'ABC1234' } },
+          })),
         },
       ]);
 
@@ -239,12 +242,59 @@ describe('LiquidacionesService', () => {
         montoTotal: 910,
         fecha: '2026-11-20',
         cantidadViajes: 20,
+        placas: ['ABC1234', 'GBQ3700'],
       });
       const where = prisma.liquidacion.findMany.mock.calls[0][0].where;
       expect(where).toMatchObject({
         constSiteId: 3,
         codigo: { contains: '0007', mode: 'insensitive' },
       });
+      expect(where.OR).toBeUndefined();
+    });
+
+    it('filtra por vehículo: las activas en la consulta y las anuladas por la placa de su foto', async () => {
+      prisma.vehicle.findUnique.mockResolvedValue({ plate: 'GBQ3700' });
+      const base = {
+        fecha: new Date('2026-11-20T00:00:00Z'),
+        montoTotal: new Prisma.Decimal(10),
+        editadoEn: null,
+        anuladaEn: null,
+        constSite: { id: 3, name: 'Obra' },
+        client: { id: 5, name: 'GAD', companyname: null },
+      };
+      prisma.liquidacion.findMany.mockResolvedValue([
+        {
+          ...base,
+          id: 1,
+          codigo: 'LIQ-0001-2026',
+          estado: 'ACTIVA',
+          viajes: [{ trip: { vehicle: { plate: 'GBQ3700' } } }],
+        },
+        {
+          ...base,
+          id: 2,
+          codigo: 'LIQ-0002-2026',
+          estado: 'ANULADA',
+          viajes: [],
+          viajesAnulados: [{ tripId: 1, placa: 'GBQ3700' }],
+        },
+        {
+          ...base,
+          id: 3,
+          codigo: 'LIQ-0003-2026',
+          estado: 'ANULADA',
+          viajes: [],
+          viajesAnulados: [{ tripId: 2, placa: 'ABC1234' }],
+        },
+      ]);
+
+      const filas = await service.listar({ vehicleId: 9 });
+
+      expect(filas.map((f) => f.codigo)).toEqual(['LIQ-0001-2026', 'LIQ-0002-2026']);
+      expect(prisma.liquidacion.findMany.mock.calls[0][0].where.OR).toEqual([
+        { viajes: { some: { trip: { vehicleId: 9 } } } },
+        { estado: 'ANULADA' },
+      ]);
     });
   });
 
@@ -455,16 +505,23 @@ describe('LiquidacionesService', () => {
           fecha: new Date('2026-11-20T00:00:00Z'),
           montoTotal: new Prisma.Decimal(91),
           estado: 'ANULADA',
-          viajesAnulados: [{ tripId: 1 }, { tripId: 2 }],
+          viajesAnulados: [
+            { tripId: 1, placa: 'GBQ3700' },
+            { tripId: 2, placa: 'GBQ3700' },
+          ],
           editadoEn: null,
           anuladaEn: new Date(),
           constSite: { id: 3, name: 'Obra' },
           client: { id: 5, name: 'GAD', companyname: null },
-          _count: { viajes: 0 },
+          viajes: [],
         },
       ]);
       const [fila] = await service.listar({ estado: 'ANULADA', clientId: 5 });
-      expect(fila).toMatchObject({ estado: 'ANULADA', cantidadViajes: 2 });
+      expect(fila).toMatchObject({
+        estado: 'ANULADA',
+        cantidadViajes: 2,
+        placas: ['GBQ3700'],
+      });
       expect(prisma.liquidacion.findMany.mock.calls[0][0].where).toMatchObject({
         estado: 'ANULADA',
         clientId: 5,
