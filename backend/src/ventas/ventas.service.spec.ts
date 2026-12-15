@@ -475,6 +475,177 @@ describe('VentasService.create', () => {
   });
 });
 
+describe('VentasService.createWeb (registro manual desde la web)', () => {
+  const datosWeb = (extra: Record<string, any> = {}) => ({
+    uuid: UUID,
+    capturedAt: '2026-12-10T15:30:00.000Z',
+    qrcode: 'vc-002',
+    vehicleIdText: 'abc-1234',
+    m3: '8',
+    ordenItemId: '21',
+    observation: '  Chofer sin la app  ',
+    ...extra,
+  });
+
+  const preparar = () => {
+    const prisma = crearPrisma({
+      ventaOrdenItem: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ orden: { clientId: 4 } }),
+      },
+    });
+    const ordenes = crearOrdenes();
+    ordenes.resolverOrdenItem.mockResolvedValue({
+      ordenId: 30,
+      constSiteId: 40,
+      materialId: 5,
+    });
+    const servicio = crearServicio(prisma, crearStock(), ordenes);
+    return { prisma, ordenes, servicio };
+  };
+
+  it('registra la venta igual que la app, marcada como WEB y con el comprador de la orden', async () => {
+    const { prisma, ordenes, servicio } = preparar();
+
+    const venta: any = await servicio.createWeb(3, datosWeb() as any, {});
+
+    expect(ordenes.resolverOrdenItem).toHaveBeenCalledWith(prisma, 21, 8);
+    expect(prisma.client.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 4 } }),
+    );
+    expect(venta).toMatchObject({
+      origen: 'WEB',
+      userId: 3,
+      qrcode: 'VC-002',
+      vehicleIdText: 'ABC1234',
+      observation: 'Chofer sin la app',
+      ordenId: 30,
+      compradorId: 4,
+      codigo: 'VEN-00012-2026',
+    });
+  });
+
+  it('la venta de la app queda como APP', async () => {
+    const prisma = crearPrisma();
+    const venta: any = await crearServicio(prisma).create(
+      3,
+      datosVenta() as any,
+      {},
+    );
+    expect(venta.origen).toBe('APP');
+  });
+
+  it('rechaza una fecha de despacho futura', async () => {
+    const { prisma, servicio } = preparar();
+    const manana = new Date(Date.now() + 24 * 3600_000).toISOString();
+
+    await expect(
+      servicio.createWeb(3, datosWeb({ capturedAt: manana }) as any, {}),
+    ).rejects.toMatchObject({ code: 'FECHA_FUTURA' });
+    expect(prisma.ventaCantera.upsert).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una cantera cuyo QR de venta está dado de baja', async () => {
+    const { prisma, servicio } = preparar();
+    prisma.canteraVentaQr.findUnique.mockResolvedValue({
+      canteraId: 2,
+      isActive: false,
+    });
+
+    await expect(
+      servicio.createWeb(3, datosWeb() as any, {}),
+    ).rejects.toMatchObject({ code: 'VENTA_QR_INACTIVO' });
+    expect(prisma.ventaCantera.upsert).not.toHaveBeenCalled();
+  });
+
+  it('rechaza m³ en cero', async () => {
+    const { prisma, servicio } = preparar();
+
+    await expect(
+      servicio.createWeb(3, datosWeb({ m3: '0' }) as any, {}),
+    ).rejects.toMatchObject({ code: 'M3_INVALIDO' });
+    expect(prisma.ventaCantera.upsert).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una línea de orden que no existe', async () => {
+    const { prisma, servicio } = preparar();
+    prisma.ventaOrdenItem.findUnique.mockResolvedValue(null);
+
+    await expect(
+      servicio.createWeb(3, datosWeb() as any, {}),
+    ).rejects.toMatchObject({ code: 'ORDEN_ITEM_NOT_FOUND' });
+  });
+});
+
+describe('VentasService.registrarVehiculoRapido (vehículo nuevo en Registrar venta)', () => {
+  const preparar = (existente: any = null) => {
+    const prisma = crearPrisma({
+      vehicle: {
+        findUnique: jest.fn().mockResolvedValue(existente),
+        create: jest.fn().mockImplementation(async ({ data }: any) => ({
+          id: 99,
+          ...data,
+        })),
+      },
+      vehicleSequence: {
+        findUnique: jest.fn().mockResolvedValue({ prefix: 'TE', last: 41 }),
+        update: jest.fn().mockResolvedValue({ prefix: 'TE', last: 42 }),
+      },
+    });
+    return { prisma, servicio: crearServicio(prisma) };
+  };
+
+  it('con placa nueva crea un vehículo EXTERNO sin proveedor, con ID automático', async () => {
+    const { prisma, servicio } = preparar();
+
+    const vehiculo: any = await servicio.registrarVehiculoRapido({
+      plate: 'abc-1234',
+      capacity: 14,
+    });
+
+    expect(prisma.vehicle.create).toHaveBeenCalledTimes(1);
+    const data = prisma.vehicle.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      plate: 'ABC1234',
+      capacity: 14,
+      type: 'EXTERNO',
+    });
+    expect(data.vehicleid).toMatch(/^TE-/);
+    expect(data.ownerId).toBeUndefined();
+    expect(data.company).toBeUndefined();
+    expect(vehiculo.id).toBe(99);
+  });
+
+  it('si la placa ya existe devuelve ese vehículo y no crea otro', async () => {
+    const { prisma, servicio } = preparar({
+      id: 7,
+      vehicleid: 'VI-003',
+      plate: 'ABC1234',
+      capacity: 12,
+      type: 'INTERNO',
+    });
+
+    const vehiculo: any = await servicio.registrarVehiculoRapido({
+      plate: 'ABC1234',
+      capacity: 99,
+    });
+
+    expect(vehiculo.id).toBe(7);
+    expect(vehiculo.capacity).toBe(12);
+    expect(prisma.vehicle.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una placa con formato inválido', async () => {
+    const { prisma, servicio } = preparar();
+
+    await expect(
+      servicio.registrarVehiculoRapido({ plate: '12ABCD', capacity: 10 }),
+    ).rejects.toMatchObject({ code: 'PLACA_INVALIDA' });
+    expect(prisma.vehicle.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('VentasService.findAll', () => {
   it('lista solo las activas: el borrado es lógico', async () => {
     const prisma = crearPrisma();

@@ -741,6 +741,11 @@ model VentaCantera {
   /// Eliminación lógica, igual que el resto del sistema.
   isActive Boolean @default(true)
 
+  /// APP = despacho registrado desde el teléfono. WEB = registrado a mano desde
+  /// Ventas del material (el vehículo salió sin que nadie lo registrara en la
+  /// app); `userId` es quien lo registró y `observation` el motivo.
+  origen VentaOrigen @default(APP)
+
   platePath    String?
   materialPath String?
   driverPath   String?
@@ -1065,6 +1070,12 @@ model VentaOrdenConsumoManual {
 
   @@index([ordenItemId, isActive])
   @@index([ordenId])
+}
+
+/// Por dónde entró una venta de cantera.
+enum VentaOrigen {
+  APP
+  WEB
 }
 
 enum VentaOrdenEstado {

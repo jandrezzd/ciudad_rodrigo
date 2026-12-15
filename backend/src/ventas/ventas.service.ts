@@ -1,10 +1,13 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, VentaOrigen } from '@prisma/client';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { BusinessException } from '../common/business.exception';
 import { siguienteCodigoVenta } from '../common/codigo-secuencial';
 import { CreateVentaDto } from './DTOs/create-venta.dto';
+import { CreateVentaWebDto } from './DTOs/create-venta-web.dto';
+import { RegistrarVehiculoVentaDto } from './DTOs/registrar-vehiculo-venta.dto';
+import { siguienteIdVehiculoExterno } from '../vehicles/id-vehiculo-externo';
 import { UpdateVentaDto } from './DTOs/update-venta.dto';
 import { QueryVentasDto } from './DTOs/query-ventas.dto';
 import { VentasStockService } from './ventas-stock.service';
@@ -53,6 +56,15 @@ const VENTA_INCLUDE = {
   constSite: { select: { id: true, name: true } },
   transportista: { select: { id: true, name: true } },
 } satisfies Prisma.VentaCanteraInclude;
+
+/** Lo que el formulario "Registrar venta" necesita del vehículo. */
+const VEHICULO_RAPIDO_SELECT = {
+  id: true,
+  vehicleid: true,
+  plate: true,
+  capacity: true,
+  type: true,
+} satisfies Prisma.VehicleSelect;
 
 @Injectable()
 export class VentasService {
@@ -137,7 +149,12 @@ export class VentasService {
    * de obra — no puede existir: el mismo QR de cantera se escanea decenas de
    * veces al día, una por camión que sale.
    */
-  async create(userId: number, data: CreateVentaDto, files: any) {
+  async create(
+    userId: number,
+    data: CreateVentaDto,
+    files: any,
+    origen: VentaOrigen = 'APP',
+  ) {
     // Atajo para el reenvío: evita el trabajo de resolver QR, material y
     // vehículo, y sobre todo deja el log honesto (un reenvío no "registra"
     // nada). El upsert de abajo sigue siendo la garantía real ante dos envíos
@@ -350,6 +367,7 @@ export class VentasService {
           ordenItemId,
           constSiteId,
           transportistaId,
+          origen,
           ...fotos,
         },
         update: {},
@@ -372,7 +390,7 @@ export class VentasService {
     });
 
     this.logger.log(
-      `Venta registrada | ${venta.id} | cantera ${venta.canteraId} | ${vehicleIdText} | ${venta.m3} m3`,
+      `Venta registrada${origen === 'WEB' ? ' desde la web' : ''} | ${venta.id} | cantera ${venta.canteraId} | ${vehicleIdText} | ${venta.m3} m3 | usuario ${userId}`,
     );
 
     // Sin await: la venta ya quedó registrada, el aviso no debe demorarla.
@@ -381,6 +399,151 @@ export class VentasService {
     }
 
     return venta;
+  }
+
+  /**
+   * Venta registrada a mano desde la web, para un vehículo que salió sin que
+   * nadie lo registrara en la app. Pasa por el MISMO create() que la app: mismo
+   * correlativo VEN, mismo descuento de la orden (con su control de cupo) y del
+   * stock de la cantera. Solo cambia lo que la web no puede saber o no debe
+   * decidir:
+   * - el comprador sale de la orden, no del formulario;
+   * - la fecha no puede ser futura (se registra después del despacho);
+   * - el QR de la cantera tiene que estar activo (la app acepta uno dado de
+   *   baja porque el despacho ya ocurrió offline; la web registra hoy).
+   */
+  async createWeb(userId: number, data: CreateVentaWebDto, files: any) {
+    const capturedAt = new Date(data.capturedAt);
+    // Margen de 5 minutos por diferencia de reloj entre el navegador y el servidor.
+    if (capturedAt.getTime() > Date.now() + 5 * 60_000) {
+      throw new BusinessException(
+        'FECHA_FUTURA',
+        'LA FECHA DEL DESPACHO NO PUEDE SER FUTURA',
+        false,
+        400,
+      );
+    }
+
+    const m3 = Number(data.m3);
+    if (!(m3 > 0)) {
+      throw new BusinessException(
+        'M3_INVALIDO',
+        'LOS M³ DESPACHADOS DEBEN SER MAYORES A CERO',
+        false,
+        400,
+      );
+    }
+
+    // Placas sin guion y en mayúsculas, igual que en Vehículos.
+    const placa = data.vehicleIdText.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!placa) {
+      throw new BusinessException(
+        'PLACA_REQUERIDA',
+        'INDIQUE LA PLACA DEL VEHÍCULO',
+        false,
+        400,
+      );
+    }
+
+    const qrcode = data.qrcode.trim().toUpperCase();
+    const ventaQr = await this.prisma.canteraVentaQr.findUnique({
+      where: { qrcode },
+      select: { isActive: true },
+    });
+    if (!ventaQr || !ventaQr.isActive) {
+      throw new BusinessException(
+        'VENTA_QR_INACTIVO',
+        'LA CANTERA ELEGIDA NO ES UN PUNTO DE VENTA ACTIVO',
+        false,
+        400,
+      );
+    }
+
+    const item = await this.prisma.ventaOrdenItem.findUnique({
+      where: { id: Number(data.ordenItemId) },
+      select: { orden: { select: { clientId: true } } },
+    });
+    if (!item) {
+      throw new BusinessException(
+        'ORDEN_ITEM_NOT_FOUND',
+        'ESE MATERIAL NO PERTENECE A NINGUNA ORDEN',
+        false,
+        404,
+      );
+    }
+
+    return this.create(
+      userId,
+      {
+        uuid: data.uuid,
+        capturedAt: capturedAt.toISOString(),
+        qrcode,
+        vehicleIdText: placa,
+        m3: data.m3,
+        ordenItemId: data.ordenItemId,
+        compradorId: String(item.orden.clientId),
+        transportistaId: data.transportistaId,
+        observation: data.observation.trim(),
+      },
+      files,
+      'WEB',
+    );
+  }
+
+  /**
+   * Vehículo nuevo desde "Registrar venta": solo placa y cubicaje. Si la placa
+   * ya existe se devuelve ese vehículo (no se duplica ni se pisa su cubicaje).
+   * Si no, se crea EXTERNO con su ID automático (TE-…), sin proveedor ni
+   * empresa: esos datos se completan después en Vehículos.
+   */
+  async registrarVehiculoRapido(data: RegistrarVehiculoVentaDto) {
+    const plate = data.plate.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!/^[A-Z]{3}\d{3,4}$/.test(plate)) {
+      throw new BusinessException(
+        'PLACA_INVALIDA',
+        'LA PLACA DEBE TENER 3 LETRAS Y 3 O 4 NÚMEROS, SIN GUION (ABC123 o ABC1234)',
+        false,
+        400,
+      );
+    }
+
+    const existente = await this.prisma.vehicle.findUnique({
+      where: { plate },
+      select: VEHICULO_RAPIDO_SELECT,
+    });
+    if (existente) return existente;
+
+    try {
+      const creado = await this.prisma.$transaction(async (tx) =>
+        tx.vehicle.create({
+          data: {
+            vehicleid: await siguienteIdVehiculoExterno(tx),
+            plate,
+            capacity: data.capacity,
+            type: 'EXTERNO',
+            observation: 'Creado desde Registrar venta: completar proveedor.',
+          },
+          select: VEHICULO_RAPIDO_SELECT,
+        }),
+      );
+      this.logger.log(
+        `Vehículo ${creado.vehicleid} (${plate}) creado desde Registrar venta`,
+      );
+      return creado;
+    } catch (error) {
+      // Dos registros de la misma placa a la vez: se usa el que ganó.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const otro = await this.prisma.vehicle.findUnique({
+          where: { plate },
+          select: VEHICULO_RAPIDO_SELECT,
+        });
+        if (otro) return otro;
+      }
+      throw error;
+    }
   }
 
   /** Grilla web. Solo activas: el borrado es lógico. */

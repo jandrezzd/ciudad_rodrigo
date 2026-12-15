@@ -20,6 +20,8 @@ import { VentasService } from './ventas.service';
 import { VentasQrService } from './ventas-qr.service';
 import { multerConfigVenta } from './multer.config';
 import { CreateVentaDto } from './DTOs/create-venta.dto';
+import { CreateVentaWebDto } from './DTOs/create-venta-web.dto';
+import { RegistrarVehiculoVentaDto } from './DTOs/registrar-vehiculo-venta.dto';
 import { UpdateVentaDto } from './DTOs/update-venta.dto';
 import { QueryVentasDto } from './DTOs/query-ventas.dto';
 import { GenerateVentaQrDto } from './DTOs/generate-venta-qr.dto';
@@ -329,6 +331,38 @@ export class VentasController {
   )
   create(@Req() req, @Body() body: CreateVentaDto, @UploadedFiles() files) {
     return this.ventasService.create(req.user.id, body, files);
+  }
+
+  /**
+   * Vehículo nuevo desde "Registrar venta": placa y cubicaje, sin proveedor ni
+   * empresa. Si la placa ya existe devuelve ese vehículo.
+   */
+  @RequirePermission('ventas', 'create')
+  @Post('vehiculo')
+  registrarVehiculoVenta(@Body() body: RegistrarVehiculoVentaDto) {
+    return this.ventasService.registrarVehiculoRapido(body);
+  }
+
+  /** Venta registrada a mano desde la web (vehículo que salió sin registrarse en la app). */
+  @RequirePermission('ventas', 'create')
+  @Post('web')
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'plate', maxCount: 1 },
+        { name: 'material', maxCount: 1 },
+        { name: 'driver', maxCount: 1 },
+        { name: 'vehicle', maxCount: 1 },
+      ],
+      multerConfigVenta,
+    ),
+  )
+  createWeb(
+    @Req() req,
+    @Body() body: CreateVentaWebDto,
+    @UploadedFiles() files,
+  ) {
+    return this.ventasService.createWeb(req.user.id, body, files);
   }
 
   @RequirePermission('ventas', 'edit')
