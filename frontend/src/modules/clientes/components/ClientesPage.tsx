@@ -83,11 +83,13 @@ export const ClientesPage = () => {
   };
 
   const filteredClientes = useMemo(() => {
+    const term = searchTerm.toLowerCase();
     return clientes.filter(c => {
       const matchesSearch = !searchTerm ||
-        c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.ruc.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.companyname.toLowerCase().includes(searchTerm.toLowerCase());
+        (c.name || '').toLowerCase().includes(term) ||
+        (c.ruc || '').toLowerCase().includes(term) ||
+        (c.cedula || '').toLowerCase().includes(term) ||
+        (c.companyname || '').toLowerCase().includes(term);
 
       const matchesType = !selectedType || normalizeClientType(c.type) === selectedType;
       const matchesStatus = !selectedStatus ||
@@ -123,11 +125,12 @@ export const ClientesPage = () => {
 
   const columns = [
     { header: 'Razón Social o Cliente', accessor: 'companyname' as keyof Cliente },
-    { header: 'RUC', accessor: 'ruc' as keyof Cliente },
+    { header: 'RUC', accessor: (row: Cliente) => row.ruc || '-' },
+    { header: 'Cédula', accessor: (row: Cliente) => row.cedula || '-' },
     { header: 'Contacto', accessor: 'name' as keyof Cliente },
     {
       header: 'Tipo',
-      accessor: (row: Cliente) => (normalizeClientType(row.type) === 'PUBLICO' ? 'Público' : 'Privado'),
+      accessor: (row: Cliente) => (normalizeClientType(row.type) === 'PUBLICO' ? 'Externo' : 'Interno'),
     },
     {
       header: 'Provincia',
@@ -192,7 +195,7 @@ export const ClientesPage = () => {
             </div>
             <input
               type="text"
-              placeholder="Buscar por nombre, RUC, razón social..."
+              placeholder="Buscar por nombre, RUC, cédula, razón social..."
               className="pl-10 w-full px-3 py-2 border border-gray-300 dark:border-night-border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -202,8 +205,8 @@ export const ClientesPage = () => {
           <Select
             options={[
               { value: '', label: 'Todos los tipos' },
-              { value: 'PRIVADO', label: 'Privado' },
-              { value: 'PUBLICO', label: 'Público' },
+              { value: 'PRIVADO', label: 'Interno' },
+              { value: 'PUBLICO', label: 'Externo' },
             ]}
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}

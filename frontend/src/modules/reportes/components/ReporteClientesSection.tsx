@@ -77,8 +77,8 @@ const resolvePlanningLabel = (
 
 const resolveClientTypeLabel = (type?: string | null) => {
   if (!type) return '—';
-  if (type.toUpperCase() === 'PUBLICO' || type.toUpperCase() === 'PUBLIC') return 'Público';
-  if (type.toUpperCase() === 'PRIVADO' || type.toUpperCase() === 'PRIVATE') return 'Privado';
+  if (type.toUpperCase() === 'PUBLICO' || type.toUpperCase() === 'PUBLIC') return 'Externo';
+  if (type.toUpperCase() === 'PRIVADO' || type.toUpperCase() === 'PRIVATE') return 'Interno';
   return type;
 };
 
