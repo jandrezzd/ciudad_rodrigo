@@ -12,6 +12,10 @@ export class UpdateClientDto {
 
   @IsOptional()
   @IsString()
+  cedula?: string;
+
+  @IsOptional()
+  @IsString()
   companyname?: string;
 
   @IsOptional()
@@ -32,13 +36,13 @@ export class UpdateClientDto {
 
   @IsOptional()
   @IsString()
-  email: string;
+  email?: string;
 
   @IsOptional()
   @IsString()
-  phone: string;
+  phone?: string;
 
   @IsOptional()
   @IsBoolean()
-  isActive: boolean;
+  isActive?: boolean;
 }

@@ -126,7 +126,9 @@ model VehicleSequence {
 model Client {
   id          Int        @id @default(autoincrement())
   name        String
-  ruc         String     @unique
+  /// RUC (13 dígitos) y/o cédula (10 dígitos): al menos uno. Un cliente público siempre tiene RUC.
+  ruc         String?    @unique
+  cedula      String?    @unique
   companyname String     @unique
   province    String?
   canton      String?

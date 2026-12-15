@@ -6,8 +6,14 @@ export class CreateClientDto {
   @IsString()
   name?: string;
 
+  /** RUC y/o cédula: al menos uno (lo valida el servicio). Público = RUC obligatorio. */
+  @IsOptional()
   @IsString()
-  ruc: string;
+  ruc?: string;
+
+  @IsOptional()
+  @IsString()
+  cedula?: string;
 
   @IsString()
   companyname: string;
@@ -24,15 +30,17 @@ export class CreateClientDto {
   @IsString()
   address?: string;
 
-  @IsOptional()
-  @IsEnum(ClientType)
-  type?: ClientType;
+  /** Obligatorio. En pantalla: PRIVADO = Interno, PUBLICO = Externo. */
+  @IsEnum(ClientType, {
+    message: 'SELECCIONE EL TIPO DE CLIENTE: INTERNO O EXTERNO',
+  })
+  type: ClientType;
 
   @IsOptional()
   @IsString()
-  email: string;
+  email?: string;
 
   @IsOptional()
   @IsString()
-  phone: string;
+  phone?: string;
 }
