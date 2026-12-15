@@ -1,6 +1,7 @@
 import axiosInstance from '@/config/axios';
 import {
   CatalogoComprador,
+  CrearVentaWebData,
   IngresoStockData,
   UpdateVentaData,
   VentaCantera,
@@ -11,6 +12,7 @@ import {
   VentaStockCantera,
   VentaStockMovimiento,
   VentaStockReport,
+  VehiculoVentaRapido,
 } from '../types';
 
 /** El backend a veces envuelve en { data }; mismo desempaquetado defensivo que
@@ -36,6 +38,43 @@ export const ventasService = {
   getById: async (id: number): Promise<VentaCantera> => {
     const response = await axiosInstance.get(`ventas/${id}`);
     return unwrap<VentaCantera>(response.data);
+  },
+
+  /**
+   * Venta registrada a mano desde la web (vehículo que salió sin registrarse
+   * en la app). Va como multipart por las fotos opcionales.
+   */
+  createWeb: async (data: CrearVentaWebData): Promise<VentaCantera> => {
+    const form = new FormData();
+    form.append('uuid', data.uuid);
+    form.append('capturedAt', data.capturedAt);
+    form.append('qrcode', data.qrcode);
+    form.append('vehicleIdText', data.vehicleIdText);
+    form.append('m3', String(data.m3));
+    form.append('ordenItemId', String(data.ordenItemId));
+    if (data.transportistaId) {
+      form.append('transportistaId', String(data.transportistaId));
+    }
+    form.append('observation', data.observation);
+    for (const [campo, archivo] of Object.entries(data.fotos ?? {})) {
+      if (archivo) form.append(campo, archivo);
+    }
+    const response = await axiosInstance.post('ventas/web', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return unwrap<VentaCantera>(response.data);
+  },
+
+  /**
+   * Vehículo nuevo desde "Registrar venta": solo placa y cubicaje. Si la placa
+   * ya existe devuelve ese vehículo; si no, lo crea EXTERNO sin proveedor.
+   */
+  registrarVehiculo: async (data: {
+    plate: string;
+    capacity: number;
+  }): Promise<VehiculoVentaRapido> => {
+    const response = await axiosInstance.post('ventas/vehiculo', data);
+    return unwrap<VehiculoVentaRapido>(response.data);
   },
 
   update: async (id: number, data: UpdateVentaData): Promise<VentaCantera> => {

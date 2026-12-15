@@ -9,6 +9,7 @@ import {
   Filter,
   Package,
   Pencil,
+  Plus,
   QrCode,
   Trash2,
   // Mismo alias que usa TransportLogPage: en esta versión de lucide el ícono se
@@ -34,6 +35,8 @@ import { ventasService } from '../services/ventasService';
 import { CatalogoComprador, VentaCantera } from '../types';
 import { VentaQrModal } from './VentaQrModal';
 import { VentaStockModal } from './VentaStockModal';
+import { RegistrarVentaForm } from './RegistrarVentaForm';
+import { usePermissions } from '@/modules/auth/hooks/usePermissions';
 import { resolveQrUrl } from '../utils/qrZip';
 import { generateVentaPdf } from '../utils/ventaPdf';
 import { idVehiculoVenta, placaVehiculoVenta } from '../utils/vehiculoVenta';
@@ -85,6 +88,8 @@ const toDateKey = (value?: string | null) => {
 export const VentasPage = () => {
   const { ventas, isLoading, refetch } = useVentas();
   const { user } = useAuth();
+  const { canCreate } = usePermissions('ventas');
+  const [isRegistrarOpen, setIsRegistrarOpen] = useState(false);
   const { clientes } = useClientes();
   const { materiales } = useMateriales();
 
@@ -533,6 +538,7 @@ export const VentasPage = () => {
       { header: 'Transportista', key: 'transportista', width: 26 },
       { header: 'Observacion', key: 'observacion', width: 26 },
       { header: 'Registrado por', key: 'registradoPor', width: 18 },
+      { header: 'Origen', key: 'origen', width: 10 },
       { header: 'Vehiculo vinculado', key: 'vehiculoVinculado', width: 16 },
     ];
     dataSheet.getRow(1).font = { bold: true };
@@ -557,6 +563,7 @@ export const VentasPage = () => {
         transportista: transportistaDe(venta)?.name ?? '—',
         observacion: venta.observation ?? '—',
         registradoPor: venta.user?.name ?? '—',
+        origen: venta.origen === 'WEB' ? 'WEB' : 'APP',
         vehiculoVinculado: vehiculoNoResuelto(venta) ? 'NO' : 'SI',
       });
     });
@@ -685,7 +692,19 @@ export const VentasPage = () => {
     },
     {
       header: 'Registrado por',
-      accessor: (row: VentaCantera) => row.user?.name ?? '—',
+      accessor: (row: VentaCantera) => (
+        <div className="text-sm">
+          <p>{row.user?.name ?? '—'}</p>
+          {row.origen === 'WEB' && (
+            <span
+              className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-xs bg-purple-100 dark:bg-purple-500/15 text-purple-800 dark:text-purple-300"
+              title="Registrada a mano desde la web (no desde la app)"
+            >
+              Registrada en web
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       header: 'Acciones',
@@ -749,6 +768,16 @@ export const VentasPage = () => {
 
       <div className="flex flex-wrap gap-3 justify-between items-center">
         <div className="flex flex-wrap gap-3">
+          {canCreate && (
+            <Button
+              variant="primary"
+              icon={<Plus size={16} />}
+              onClick={() => setIsRegistrarOpen(true)}
+              title="Registrar a mano un vehículo que salió sin registrarse en la app"
+            >
+              Registrar venta
+            </Button>
+          )}
           <Button
             variant="outline"
             className="!bg-blue-200 dark:!bg-blue-500/20 !text-blue-800 dark:!text-blue-300 hover:!bg-blue-300 dark:hover:!bg-blue-500/25 border-none"
@@ -1127,6 +1156,22 @@ export const VentasPage = () => {
             despacho.
           </p>
         </div>
+      </Modal>
+
+      <Modal
+        isOpen={isRegistrarOpen}
+        onClose={() => setIsRegistrarOpen(false)}
+        title="Registrar venta"
+        size="lg"
+      >
+        {/* Se monta al abrir: cada apertura genera un uuid nuevo y carga las
+            órdenes abiertas al día. */}
+        {isRegistrarOpen && (
+          <RegistrarVentaForm
+            onClose={() => setIsRegistrarOpen(false)}
+            onRegistrada={() => refetch()}
+          />
+        )}
       </Modal>
 
       <Modal
