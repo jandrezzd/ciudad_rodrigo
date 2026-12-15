@@ -69,6 +69,9 @@ export interface VentaCantera {
   updatedAt?: string;
   isActive: boolean;
 
+  /** APP = desde el teléfono; WEB = registrada a mano en Ventas del material. */
+  origen?: VentaOrigen;
+
   platePath: string | null;
   materialPath: string | null;
   driverPath: string | null;
@@ -94,6 +97,39 @@ export interface VentaCantera {
 
   material?: { id: number; materialType: string } | null;
   user?: { id: number; name: string } | null;
+}
+
+export type VentaOrigen = 'APP' | 'WEB';
+
+/** Fotos opcionales de una venta registrada desde la web (mismos campos que la app). */
+export type FotoVentaCampo = 'plate' | 'material' | 'driver' | 'vehicle';
+
+/**
+ * Venta registrada a mano desde la web. El comprador no viaja: el servidor lo
+ * toma de la orden. La observación es el motivo del registro manual.
+ */
+export interface CrearVentaWebData {
+  uuid: string;
+  /** ISO 8601: fecha y hora real del despacho. */
+  capturedAt: string;
+  /** Código del QR de venta de la cantera (VC-003). */
+  qrcode: string;
+  /** Placa del vehículo. */
+  vehicleIdText: string;
+  m3: number;
+  ordenItemId: number;
+  transportistaId?: number;
+  observation: string;
+  fotos?: Partial<Record<FotoVentaCampo, File>>;
+}
+
+/** Vehículo devuelto al crearlo (o encontrarlo) desde "Registrar venta". */
+export interface VehiculoVentaRapido {
+  id: number;
+  vehicleid: string;
+  plate: string;
+  capacity: number;
+  type: 'INTERNO' | 'EXTERNO';
 }
 
 /** QR de venta de una cantera. Su existencia es lo que la marca como punto de venta. */
@@ -153,6 +189,8 @@ export interface CatalogoOrdenItem {
 export interface CatalogoOrden {
   ordenId: number;
   codigo: string;
+  /** Transportista de la orden, si tiene. */
+  transportista?: { id: number; name: string } | null;
   items: CatalogoOrdenItem[];
 }
 
