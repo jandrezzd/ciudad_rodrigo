@@ -1434,10 +1434,18 @@ export class VentasOrdenesService {
 
     try {
       if (cliente.type === 'PUBLICO') {
+        const ruc = cliente.ruc;
+        if (!ruc) {
+          throw new BusinessException(
+            'CLIENTE_SIN_RUC',
+            'EL CLIENTE EXTERNO NO TIENE RUC. REGÍSTRELO EN CLIENTES.',
+            false,
+          );
+        }
         return await this.prisma.$transaction(async (tx) => {
           const proveedor = await asegurarProveedorPorRuc(
             tx,
-            cliente.ruc,
+            ruc,
             cliente.companyname,
           );
           return tx.vehicle.create({

@@ -44,6 +44,7 @@ const crearPrisma = () => {
 const datosCliente = (extra: Record<string, any> = {}) => ({
   ruc: '0990000000001',
   companyname: 'CONSTRUCTORA XYZ S.A.',
+  type: 'PRIVADO' as const,
   ...extra,
 });
 
@@ -110,6 +111,87 @@ describe('ClientsService.create', () => {
 
     expect(tx.owner.create).not.toHaveBeenCalled();
     expect(res.proveedor.id).toBe(5);
+  });
+
+  it('cliente privado solo con cédula: el RUC vacío se guarda como null', async () => {
+    const { prisma, tx } = crearPrisma();
+
+    await new ClientsService(prisma).create(
+      datosCliente({ ruc: '', cedula: ' 1712345678 ', type: 'PRIVADO' }),
+    );
+
+    expect(tx.client.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ ruc: null, cedula: '1712345678' }),
+    });
+  });
+
+  it('con RUC y cédula guarda los dos', async () => {
+    const { prisma, tx } = crearPrisma();
+
+    await new ClientsService(prisma).create(
+      datosCliente({ cedula: '1712345678' }),
+    );
+
+    expect(tx.client.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        ruc: '0990000000001',
+        cedula: '1712345678',
+      }),
+    });
+  });
+
+  it('sin RUC ni cédula responde 400 y no crea nada', async () => {
+    const { prisma, tx } = crearPrisma();
+
+    await expect(
+      new ClientsService(prisma).create(datosCliente({ ruc: '  ' })),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'INGRESE EL RUC O LA CÉDULA DEL CLIENTE',
+    });
+    expect(tx.client.create).not.toHaveBeenCalled();
+  });
+
+  it('cliente público sin RUC (solo cédula) responde 400', async () => {
+    const { prisma } = crearPrisma();
+
+    await expect(
+      new ClientsService(prisma).create(
+        datosCliente({ ruc: '', cedula: '1712345678', type: 'PUBLICO' }),
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'UN CLIENTE EXTERNO DEBE TENER RUC',
+    });
+  });
+
+  it('cédula con formato inválido responde 400', async () => {
+    const { prisma } = crearPrisma();
+
+    await expect(
+      new ClientsService(prisma).create(datosCliente({ cedula: '12345' })),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'LA CÉDULA DEBE TENER 10 DÍGITOS',
+    });
+  });
+
+  it('cédula repetida devuelve un 409 claro', async () => {
+    const { prisma } = crearPrisma();
+    prisma.$transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['cedula'] },
+      }),
+    );
+
+    await expect(
+      new ClientsService(prisma).create(datosCliente({ cedula: '1712345678' })),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'YA EXISTE UN CLIENTE CON ESA CÉDULA',
+    });
   });
 
   it('RUC repetido devuelve un 409 claro, no un 500', async () => {
@@ -180,5 +262,56 @@ describe('ClientsService.update', () => {
 
     expect(tx.owner.update).not.toHaveBeenCalled();
     expect(tx.client.update).toHaveBeenCalled();
+  });
+
+  it('cliente privado: puede quitar el RUC si deja la cédula', async () => {
+    const { prisma, tx } = crearPrisma();
+    tx.client.findUnique.mockResolvedValue({
+      ruc: '0990000000001',
+      cedula: null,
+      type: 'PRIVADO',
+    });
+
+    await new ClientsService(prisma).update(10, {
+      ruc: '',
+      cedula: '1712345678',
+    });
+
+    expect(tx.client.update).toHaveBeenCalledWith({
+      where: { id: 10 },
+      data: { ruc: null, cedula: '1712345678' },
+    });
+    expect(tx.owner.update).not.toHaveBeenCalled();
+  });
+
+  it('no deja al cliente sin RUC ni cédula', async () => {
+    const { prisma, tx } = crearPrisma();
+    tx.client.findUnique.mockResolvedValue({
+      ruc: '0990000000001',
+      cedula: null,
+      type: 'PRIVADO',
+    });
+
+    await expect(
+      new ClientsService(prisma).update(10, { ruc: '' }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(tx.client.update).not.toHaveBeenCalled();
+  });
+
+  it('cliente público: no se le puede quitar el RUC', async () => {
+    const { prisma, tx } = crearPrisma();
+    tx.client.findUnique.mockResolvedValue({
+      ruc: '0990000000001',
+      cedula: '1712345678',
+      type: 'PUBLICO',
+    });
+
+    await expect(
+      new ClientsService(prisma).update(10, { ruc: '' }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'UN CLIENTE EXTERNO DEBE TENER RUC',
+    });
+    expect(tx.client.update).not.toHaveBeenCalled();
   });
 });
